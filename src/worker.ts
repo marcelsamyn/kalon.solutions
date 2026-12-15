@@ -5,6 +5,7 @@ const BOOK_URL = "https://kalon.solutions/sacred-struggle";
 const THANK_YOU_PATH = "/sacred-struggle/thanks";
 const DOWNLOAD_PATH = "/sacred-struggle/download";
 const WEBHOOK_PATH = "/api/sacred-struggle/stripe";
+const ENDIVE_WEBHOOK_VERSION = "2026-11-18.endive";
 const EPUB_NAME = "sacred-struggle.epub";
 const SESSION_ID = /^cs_(?:test|live)_[a-zA-Z0-9]{8,120}$/;
 const EMAIL_LEASE_MS = 10 * 60 * 1000;
@@ -13,6 +14,7 @@ interface Env extends WorkerBindings {
     STRIPE_EBOOK_READ_KEY?: string;
     STRIPE_EBOOK_PAYMENT_LINK?: string;
     STRIPE_EBOOK_WEBHOOK_SECRET?: string;
+    STRIPE_EBOOK_WEBHOOK_SECRET_ENDIVE?: string;
 }
 
 const privateHeaders = {
@@ -163,16 +165,19 @@ async function buyerRequest(url: URL, downloadFile: boolean, stripe: Stripe, env
     });
 }
 
-async function stripeWebhook(request: Request, stripe: Stripe, env: Env): Promise<Response> {
+async function stripeWebhook(request: Request, url: URL, stripe: Stripe, env: Env): Promise<Response> {
     const signature = request.headers.get("Stripe-Signature");
     if (!signature) return new Response(null, { status: 400 });
-    if (!env.STRIPE_EBOOK_WEBHOOK_SECRET) return new Response(null, { status: 503 });
+    const secret = url.searchParams.get("version") === ENDIVE_WEBHOOK_VERSION
+        ? env.STRIPE_EBOOK_WEBHOOK_SECRET_ENDIVE
+        : env.STRIPE_EBOOK_WEBHOOK_SECRET;
+    if (!secret) return new Response(null, { status: 503 });
 
     let event: Stripe.Event;
     const payload = await request.text();
     try {
         event = await stripe.webhooks.constructEventAsync(
-            payload, signature, env.STRIPE_EBOOK_WEBHOOK_SECRET, undefined, Stripe.createSubtleCryptoProvider(),
+            payload, signature, secret, undefined, Stripe.createSubtleCryptoProvider(),
         );
     } catch {
         return new Response(null, { status: 400 });
@@ -231,7 +236,7 @@ export default {
             timeout: 3000,
         });
         try {
-            if (webhook) return await stripeWebhook(request, stripe, env);
+            if (webhook) return await stripeWebhook(request, url, stripe, env);
 
             const key = request.headers.get("CF-Connecting-IP") ?? "unknown";
             if (!(await env.EBOOK_RATE_LIMIT.limit({ key })).success) {

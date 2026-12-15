@@ -10,6 +10,8 @@ import { createTestHarness } from "wrangler";
 test("the Worker delivers only paid orders for the book", async (t) => {
     const paymentLink = "plink_sacredStruggle";
     const webhookSecret = randomUUID();
+    const endiveWebhookSecret = randomUUID();
+    const endiveVersion = "2026-11-18.endive";
     const stripe = new Stripe("test-read-key");
     const book = "local EPUB fixture";
     const paid = {
@@ -27,6 +29,7 @@ test("the Worker delivers only paid orders for the book", async (t) => {
     t.mock.method(globalThis, "fetch", (input, init) => {
         const url = new URL(input instanceof Request ? input.url : input);
         if (url.hostname !== "api.stripe.com") return realFetch(input, init);
+        assert.equal(new Headers(init?.headers).get("Stripe-Version"), endiveVersion);
         stripeLookups += 1;
         const order = orders.get(url.pathname.split("/").at(-1));
         return order
@@ -38,7 +41,11 @@ test("the Worker delivers only paid orders for the book", async (t) => {
         workers: [{
             configPath: "./wrangler.jsonc",
             vars: { STRIPE_EBOOK_PAYMENT_LINK: paymentLink },
-            secrets: { STRIPE_EBOOK_READ_KEY: "test-read-key", STRIPE_EBOOK_WEBHOOK_SECRET: webhookSecret },
+            secrets: {
+                STRIPE_EBOOK_READ_KEY: "test-read-key",
+                STRIPE_EBOOK_WEBHOOK_SECRET: webhookSecret,
+                STRIPE_EBOOK_WEBHOOK_SECRET_ENDIVE: endiveWebhookSecret,
+            },
         }],
     });
     t.after(() => server.close());
@@ -46,17 +53,29 @@ test("the Worker delivers only paid orders for the book", async (t) => {
     const worker = server.getWorker();
     const env = await worker.getEnv();
     const url = (route, id) => `/sacred-struggle/${route}?session_id=${id}`;
-    const webhook = (order, eventType = "checkout.session.completed", secret = webhookSecret) => {
-        const payload = JSON.stringify({ type: eventType, data: { object: order } });
-        return server.fetch("/api/sacred-struggle/stripe", {
+    const webhook = (order, eventType = "checkout.session.completed", { version, secret } = {}) => {
+        const path = "/api/sacred-struggle/stripe";
+        const payload = JSON.stringify({
+            api_version: version ?? "2022-08-01",
+            type: eventType,
+            data: { object: order },
+        });
+        return server.fetch(version ? `${path}?version=${version}` : path, {
             method: "POST",
-            headers: { "Stripe-Signature": stripe.webhooks.generateTestHeaderString({ payload, secret }) },
+            headers: {
+                "Stripe-Signature": stripe.webhooks.generateTestHeaderString({
+                    payload,
+                    secret: secret ?? (version ? endiveWebhookSecret : webhookSecret),
+                }),
+            },
             body: payload,
         });
     };
 
     assert.match(await (await server.fetch("/sacred-struggle/")).text(), /Finding meaning in a world run by machines/);
-    assert.equal((await webhook(paid, undefined, randomUUID())).status, 400);
+    assert.equal((await webhook(paid, undefined, { secret: randomUUID() })).status, 400);
+    assert.equal((await webhook(paid, undefined, { version: endiveVersion, secret: webhookSecret })).status, 400);
+    assert.equal((await webhook(paid, undefined, { secret: endiveWebhookSecret })).status, 400);
     assert.equal((await webhook(other)).status, 204);
     assert.equal((await webhook(pending)).status, 204);
     assert.equal((await webhook(pending, "checkout.session.async_payment_succeeded")).status, 503);
@@ -87,9 +106,9 @@ test("the Worker delivers only paid orders for the book", async (t) => {
 
     orders.set(pending.id, { ...pending, payment_status: "paid" });
     const deliveries = await Promise.all([
+        webhook(paid, undefined, { version: endiveVersion }),
         webhook(paid),
-        webhook(paid),
-        webhook(pending, "checkout.session.async_payment_succeeded"),
+        webhook(pending, "checkout.session.async_payment_succeeded", { version: endiveVersion }),
     ]);
     assert.equal(deliveries[2].status, 204);
     assert.ok(deliveries.slice(0, 2).some((response) => response.status === 204));
