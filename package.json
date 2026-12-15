@@ -14,7 +14,7 @@
     "@builder.io/qwik": "^1.18.0",
     "@qwikdev/astro": "^0.8.2",
     "astro": "^5.16.9",
-    "stripe": "^23.1.0"
+    "stripe": "^23.3.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.18",

@@ -54,6 +54,8 @@ Stripe Managed Payments hosts checkout. The Cloudflare Worker verifies payment, 
 
 Run `pnpm check:worker` for type checking and `pnpm test:ebook` for local Worker tests. The tests use simulated Cloudflare storage and email and mock Stripe responses.
 
+The `2026-11-18.endive` webhook destination uses `https://kalon.solutions/api/sacred-struggle/stripe?version=2026-11-18.endive` and the Worker secret `STRIPE_EBOOK_WEBHOOK_SECRET_ENDIVE`. Use the same two Checkout events as above. The original URL and signing secret can still receive deliveries during the switch.
+
 ## 👀 Want to learn more?
 
 Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
